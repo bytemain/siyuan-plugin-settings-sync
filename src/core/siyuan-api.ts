@@ -1,5 +1,11 @@
 import { fetchPost } from "siyuan";
-import { ConfigModule, LOCAL_LAYOUTS_KEY, MODULE_API_MAP } from "./types";
+import {
+    ConfigModule,
+    hasKernelSettingRevisionSync,
+    LOCAL_LAYOUTS_KEY,
+    MODULE_API_MAP,
+    setKernelSettingRevisionSync,
+} from "./types";
 
 /**
  * Wrapper around SiYuan kernel APIs used by the settings sync plugin.
@@ -10,6 +16,7 @@ export function getConf(): Promise<any> {
     return new Promise((resolve, reject) => {
         fetchPost("/api/system/getConf", {}, (response: any) => {
             if (response.code === 0) {
+                setKernelSettingRevisionSync(typeof response?.data?.revision === "number");
                 resolve(response.data);
             } else {
                 reject(new Error(response.msg || "Failed to get conf"));
@@ -84,12 +91,21 @@ export function setConfModule(module: ConfigModule, data: any): Promise<void> {
                         return;
                     }
                 }
-                try {
-                    syncWindowConfig(module, response?.data ?? data);
-                } catch (e) {
-                    // Patching window.siyuan.config is best-effort and must not
-                    // break the apply flow if the runtime layout is unexpected.
-                    console.debug(`[settings-sync] Failed to patch window.siyuan.config.${module}:`, e);
+                // On SiYuan ≤3.8 (no kernel `revision` / `settingChanged` sync),
+                // patch `window.siyuan.config[module]` so reopening the settings
+                // dialog reflects the saved values. On SiYuan ≥3.9, leave
+                // `window.siyuan.config` untouched so the frontend's
+                // `refreshSettingConfig` (`!objEquals(old, next)`) and
+                // `createSectionRuntime` observe the true `old -> next` delta
+                // and run live UI reactions (editor, keymap, appearance, AI, etc.).
+                if (!hasKernelSettingRevisionSync()) {
+                    try {
+                        syncWindowConfig(module, response?.data ?? data);
+                    } catch (e) {
+                        // Patching window.siyuan.config is best-effort and must not
+                        // break the apply flow if the runtime layout is unexpected.
+                        console.debug(`[settings-sync] Failed to patch window.siyuan.config.${module}:`, e);
+                    }
                 }
                 // SiYuan's /api/setting/setAppearance broadcasts "setAppearance",
                 // whose frontend handler (`appearanceConfigApi.apply`) refreshes
@@ -277,13 +293,15 @@ export function setEntryVisibility(entryVisibility: any): Promise<any> {
         fetchPost("/api/setting/setEntryVisibility", entryVisibility, (response: any) => {
             if (response && response.code === 0) {
                 const applied = response.data ?? entryVisibility;
-                try {
-                    const win = (typeof window !== "undefined" ? window : undefined) as any;
-                    if (win?.siyuan?.config?.appearance) {
-                        win.siyuan.config.appearance.entryVisibility = applied;
+                if (!hasKernelSettingRevisionSync()) {
+                    try {
+                        const win = (typeof window !== "undefined" ? window : undefined) as any;
+                        if (win?.siyuan?.config?.appearance) {
+                            win.siyuan.config.appearance.entryVisibility = applied;
+                        }
+                    } catch (e) {
+                        console.debug("[settings-sync] Failed to patch window.siyuan.config.appearance.entryVisibility:", e);
                     }
-                } catch (e) {
-                    console.debug("[settings-sync] Failed to patch window.siyuan.config.appearance.entryVisibility:", e);
                 }
                 resolve(applied);
             } else {
