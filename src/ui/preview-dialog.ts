@@ -5,6 +5,7 @@ import { stripKeymapDefaults } from "../utils/keymap";
 import { getByPath, stripSkipKeys } from "../utils/skip-keys";
 import { isModernAI, sanitizeModernAIForSync } from "../utils/ai-migrate";
 import { extractAccountFromEntryVisibility, isLegacyAccount } from "../utils/account-migrate";
+import { migrateModulePayloadForTarget, stripReadOnlyRuntimeFieldsForDiff } from "../utils/conf-migrate";
 import { buildApplySuccessMessage } from "../utils/apply-message";
 import { buildCompatWarnings } from "../utils/compat-warning";
 
@@ -90,27 +91,41 @@ function escapeHtml(str: string): string {
 
 /**
  * Prepare profile and current module data for diffing.
- * Deep-clones inputs, strips skip keys from profile data, and strips keymap
- * `default` fields so only user-set `custom` bindings appear in the diff.
+ * Deep-clones inputs, strips skip keys and read-only runtime-enumerated fields
+ * (such as installed theme/icon inventories), optionally normalizes cross-version
+ * field relocations when previewing an apply onto the current device, and strips
+ * keymap `default` fields so only user-set `custom` bindings appear in the diff.
  */
-function prepareDiffData(
+export function prepareDiffData(
     profileRaw: any | undefined,
     currentRaw: any | undefined,
     mod: ConfigModule,
     skipKeys: string[],
+    migrateForTarget: boolean = false,
 ): { profileData: any; currentData: any } {
     let profileData = profileRaw != null
         ? JSON.parse(JSON.stringify(profileRaw))
         : undefined;
+    let currentData = currentRaw != null
+        ? JSON.parse(JSON.stringify(currentRaw))
+        : currentRaw;
+    if (migrateForTarget && profileData != null && (mod === "fileTree" || mod === "editor")) {
+        profileData = migrateModulePayloadForTarget(mod, profileData, currentData).data;
+    }
     if (profileData != null) {
         if (mod === "ai" && isModernAI(profileData)) {
             sanitizeModernAIForSync(profileData);
         }
         stripSkipKeys(profileData, mod, skipKeys);
+        stripReadOnlyRuntimeFieldsForDiff(mod, profileData);
     }
-    let currentData = currentRaw != null
-        ? JSON.parse(JSON.stringify(currentRaw))
-        : currentRaw;
+    if (currentData != null) {
+        if (mod === "ai" && isModernAI(currentData)) {
+            sanitizeModernAIForSync(currentData);
+        }
+        stripSkipKeys(currentData, mod, skipKeys);
+        stripReadOnlyRuntimeFieldsForDiff(mod, currentData);
+    }
     // Strip keymap `default` fields — only `custom` bindings are meaningful for users
     if (mod === "keymap") {
         if (profileData != null) profileData = stripKeymapDefaults(profileData);
@@ -426,7 +441,7 @@ export function openPreviewDialog(
                         ? extractAccountFromEntryVisibility(currentConf.appearance?.entryVisibility)
                         : currentConf[mod];
                 const { profileData, currentData } = prepareDiffData(
-                    fullProfile.conf[mod], effectiveCurrent, mod, skipKeys,
+                    fullProfile.conf[mod], effectiveCurrent, mod, skipKeys, true,
                 );
                 diffs[mod] = computeDiff(profileData, currentData);
             }
@@ -496,11 +511,15 @@ export function openPreviewDialog(
             const strippedProfileData: Record<string, any> = {};
             for (const mod of allModules) {
                 if (fullProfile.conf[mod] != null) {
-                    const data = JSON.parse(JSON.stringify(fullProfile.conf[mod]));
+                    let data = JSON.parse(JSON.stringify(fullProfile.conf[mod]));
+                    if (mod === "fileTree" || mod === "editor") {
+                        data = migrateModulePayloadForTarget(mod, data, currentConf[mod]).data;
+                    }
                     if (mod === "ai" && isModernAI(data)) {
                         sanitizeModernAIForSync(data);
                     }
                     stripSkipKeys(data, mod, skipKeys);
+                    stripReadOnlyRuntimeFieldsForDiff(mod, data);
                     strippedProfileData[mod] = data;
                 }
             }

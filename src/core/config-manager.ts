@@ -33,6 +33,7 @@ import {
     is39EntryVisibility,
     isLegacyAccount,
 } from "../utils/account-migrate";
+import { migrateModulePayloadForTarget } from "../utils/conf-migrate";
 
 /**
  * Read the saved UI layouts from the workspace local storage.
@@ -387,6 +388,17 @@ export class ConfigManager {
                         }
                         if (isModernAI(dataToApply)) {
                             preserveLocalModernAIBindings(dataToApply, localAI);
+                        }
+                    }
+
+                    // For fileTree / editor: migrate renamed fields and
+                    // startup-migration defaults across the 3.8 ↔ 3.9 boundary
+                    // that `/api/setting/set*` does not apply on its own.
+                    if (mod === "fileTree" || mod === "editor") {
+                        const mig = migrateModulePayloadForTarget(mod, dataToApply, confData.conf?.[mod]);
+                        dataToApply = mig.data;
+                        if (mig.migratedDirection) {
+                            migrated.push({ module: mod, direction: mig.migratedDirection });
                         }
                     }
 

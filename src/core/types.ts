@@ -63,8 +63,35 @@ export const MODULE_LIVE_APPLY: ReadonlySet<ConfigModule> = new Set<ConfigModule
     "layout",
 ]);
 
+/**
+ * Tracks whether the running SiYuan kernel exposes the ≥3.9 `settingChanged`
+ * revision protocol (`typeof data.revision === "number"` on `/api/system/getConf`).
+ *
+ * When active:
+ *  1. Every `/api/setting/set*` endpoint broadcasts `settingChanged` with an
+ *     incrementing revision, and SiYuan's frontend (`app/src/config/setting/sync.ts`)
+ *     fetches the updated section and runs live DOM reactions after checking
+ *     `!objEquals(window.siyuan.config[mod], next[mod])`.
+ *  2. The plugin MUST NOT prematurely overwrite `window.siyuan.config[mod]`
+ *     in HTTP callbacks, otherwise `objEquals` sees no diff and skips live
+ *     updates (editor styles/fonts, keymap rebinding, appearance bar/font
+ *     diffs, AI picker refresh, file-tree locked-notebook refresh).
+ */
+let kernelSettingRevisionSync = false;
+
+export function setKernelSettingRevisionSync(enabled: boolean): void {
+    kernelSettingRevisionSync = enabled;
+}
+
+export function hasKernelSettingRevisionSync(): boolean {
+    return kernelSettingRevisionSync;
+}
+
 /** Returns true if the given module's changes take effect without a SiYuan restart. */
 export function isLiveApplyModule(mod: ConfigModule): boolean {
+    if (kernelSettingRevisionSync) {
+        return true;
+    }
     if (mod === "account" && !isModuleSupportedOnRuntime("account")) {
         // On SiYuan ≥3.9 `account` is migrated into `appearance.entryVisibility`
         // via /api/setting/setEntryVisibility, which broadcasts live.
@@ -199,6 +226,7 @@ export const DEFAULT_SKIP_KEYS: string[] = [
     "ai.openAI.apiKey",
     "ai.openAI.apiUserAgent",
     "appearance.lockScreenWallpaper",
+    "editor.emoji",
 ];
 
 /** Plugin settings persisted to settings.json */
