@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.4 (2026-12-29)
+
+* Fix SiYuan 3.9 compatibility for removed `account` module and local AI / wallpaper bindings (#40)
+  - Skip the `account` module on SiYuan ≥3.9 (where `conf.account` and `/api/setting/setAccount` were removed) instead of failing profile applies with HTTP 404, and hide dead `account` UI entries when neither kernel nor profile carries it
+  - Strip machine- and workspace-bound SiYuan 3.9 `ai` runtime fields (ChatGPT OAuth `providers[].accountID` and workspace-pinned `builtinDefault` / built-in automatic memory scopes) on save/diff, and preserve local bindings on apply
+  - Add `appearance.lockScreenWallpaper` to default skip keys since lock-screen wallpaper images are stored locally per workspace
+
 ## v0.3.3 (2026-08-25)
 
 * Add layout module: sync SiYuan's saved UI layouts across devices (#34, #35)
