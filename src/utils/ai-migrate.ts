@@ -30,6 +30,122 @@ export function isModernAI(data: any): boolean {
 }
 
 /**
+ * SiYuan 3.9's built-in pay-as-you-go cloud model identifier
+ * (`kernel/model/ai_builtin_cloud.go`: `BuiltinAIModelID`).
+ * Choices referencing this model are bound to the originating workspace,
+ * device and user authorization scope, and are stripped during export/import
+ * by SiYuan's own `exportConf` / `importConf`.
+ */
+export const BUILTIN_AI_MODEL_ID = "builtin:deepseek/deepseek-flash";
+
+/**
+ * Strip machine- and workspace-bound runtime state from a modern (≥3.8 / ≥3.9)
+ * AI config before saving or diffing a profile, matching SiYuan 3.9's own
+ * `exportConf` sanitization (`kernel/api/system.go`):
+ *
+ *  - `providers[].accountID`: runtime projection of the local workspace's
+ *    ChatGPT OAuth binding file (`kernel/conf/ai.go`: `ClearChatGPTAccountIDs`).
+ *  - `agent.builtinDefault` / `editing.builtinDefault` / `memory.builtinDefault`:
+ *    pay-as-you-go default model records pinned to `workspaceDir` & `deviceId`.
+ *  - `memory` when `modelId === BUILTIN_AI_MODEL_ID`: per-workspace automatic
+ *    memory authorization scope (`preserveLocalBuiltinAIChoices(ai, nil)`).
+ */
+export function sanitizeModernAIForSync(aiData: any): any {
+    if (!isModernAI(aiData)) {
+        return aiData;
+    }
+    for (const provider of aiData.providers) {
+        if (provider && typeof provider === "object" && "accountID" in provider) {
+            delete provider.accountID;
+        }
+    }
+    if (aiData.agent && typeof aiData.agent === "object" && "builtinDefault" in aiData.agent) {
+        delete aiData.agent.builtinDefault;
+    }
+    if (aiData.editing && typeof aiData.editing === "object" && "builtinDefault" in aiData.editing) {
+        delete aiData.editing.builtinDefault;
+    }
+    if (aiData.memory && typeof aiData.memory === "object") {
+        delete aiData.memory.builtinDefault;
+        if (aiData.memory.modelId === BUILTIN_AI_MODEL_ID) {
+            aiData.memory.enabled = false;
+            aiData.memory.modelId = "";
+            aiData.memory.reasoningEffort = "";
+        }
+    }
+    return aiData;
+}
+
+/**
+ * Sanitize incoming modern AI data and restore the current workspace's own
+ * machine/workspace-bound bindings before calling `/api/setting/setAI`:
+ *
+ *  - Clears any foreign `providers[].accountID` or `*.builtinDefault` carried
+ *    by the profile so `SetAI` never writes a dangling ChatGPT account ID into
+ *    the local workspace binding file or revokes local builtin scopes with
+ *    another device's `workspaceDir` / `deviceId`.
+ *  - Re-attaches the target workspace's existing ChatGPT `accountID` when a
+ *    `chatgpt` provider shares the same `id` (`LoadChatGPTAccountBindings`).
+ *  - Preserves the target workspace's local `builtinDefault` choices and
+ *    builtin-model automatic memory config (`preserveLocalBuiltinAIChoices`).
+ */
+export function preserveLocalModernAIBindings(targetAI: any, localAI: any): any {
+    if (!isModernAI(targetAI)) {
+        return targetAI;
+    }
+    sanitizeModernAIForSync(targetAI);
+    if (!isModernAI(localAI)) {
+        return targetAI;
+    }
+
+    const localChatGPTBindings = new Map<string, string>();
+    for (const p of localAI.providers) {
+        if (
+            p &&
+            typeof p === "object" &&
+            p.authType === "chatgpt" &&
+            typeof p.id === "string" &&
+            p.id !== "" &&
+            typeof p.accountID === "string" &&
+            p.accountID !== ""
+        ) {
+            localChatGPTBindings.set(p.id, p.accountID);
+        }
+    }
+    if (localChatGPTBindings.size > 0) {
+        for (const p of targetAI.providers) {
+            if (p && typeof p === "object" && p.authType === "chatgpt" && typeof p.id === "string") {
+                const boundAccountId = localChatGPTBindings.get(p.id);
+                if (boundAccountId) {
+                    p.accountID = boundAccountId;
+                }
+            }
+        }
+    }
+
+    if (localAI.agent?.builtinDefault != null && targetAI.agent && typeof targetAI.agent === "object") {
+        targetAI.agent.builtinDefault = JSON.parse(JSON.stringify(localAI.agent.builtinDefault));
+    }
+    if (localAI.editing?.builtinDefault != null && targetAI.editing && typeof targetAI.editing === "object") {
+        targetAI.editing.builtinDefault = JSON.parse(JSON.stringify(localAI.editing.builtinDefault));
+    }
+    const targetHasCustomMemoryModel =
+        typeof targetAI.memory?.modelId === "string" &&
+        targetAI.memory.modelId !== "" &&
+        targetAI.memory.modelId !== BUILTIN_AI_MODEL_ID;
+    if (
+        !targetHasCustomMemoryModel &&
+        localAI.memory &&
+        typeof localAI.memory === "object" &&
+        localAI.memory.modelId === BUILTIN_AI_MODEL_ID
+    ) {
+        targetAI.memory = JSON.parse(JSON.stringify(localAI.memory));
+    }
+
+    return targetAI;
+}
+
+/**
  * Migrate a legacy (≤3.6.x) AI config into the modern (≥3.8) shape.
  *
  * The result is built on top of a deep clone of `currentAI` (the target

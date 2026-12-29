@@ -255,3 +255,136 @@ describe("ConfigManager — layout module", () => {
         );
     });
 });
+
+describe("ConfigManager — SiYuan 3.9 compatibility", () => {
+    it("skips the removed account module on SiYuan ≥3.9 instead of POSTing /api/setting/setAccount", async () => {
+        const profile = {
+            id: "s39-1",
+            meta: { id: "s39-1", name: "3.8 profile", platform: "all", createdAt: "", updatedAt: "", sourceDevice: "", siyuanVersion: "3.8.9", description: "" },
+            conf: {
+                editor: { fontSize: 17 },
+                account: { displayTitle: false, displayVIP: true },
+            },
+        };
+        const mgr = installManagerWithProfile(profile);
+        // SiYuan ≥3.9 omits `conf.account` completely from /api/system/getConf
+        apiMocks.getConf.mockResolvedValue({ conf: { editor: { fontSize: 16 } } });
+        apiMocks.setConfModule.mockResolvedValue(undefined);
+
+        const res = await mgr.applyProfile("s39-1", ["editor", "account"]);
+        expect(res).toEqual({
+            applied: ["editor"],
+            migrated: [],
+            skipped: ["account"],
+        });
+        expect(apiMocks.setConfModule).toHaveBeenCalledTimes(1);
+        expect(apiMocks.setConfModule).toHaveBeenCalledWith("editor", { fontSize: 17 });
+    });
+
+    it("still applies the account module on SiYuan ≤3.8 where conf.account exists", async () => {
+        const profile = {
+            id: "s38-1",
+            meta: { id: "s38-1", name: "3.8 profile", platform: "all", createdAt: "", updatedAt: "", sourceDevice: "", siyuanVersion: "3.8.9", description: "" },
+            conf: {
+                account: { displayTitle: false, displayVIP: false },
+            },
+        };
+        const mgr = installManagerWithProfile(profile);
+        apiMocks.getConf.mockResolvedValue({
+            conf: { account: { displayTitle: true, displayVIP: true } },
+        });
+        apiMocks.setConfModule.mockResolvedValue(undefined);
+
+        const res = await mgr.applyProfile("s38-1", ["account"]);
+        expect(res).toEqual({
+            applied: ["account"],
+            migrated: [],
+            skipped: [],
+        });
+        expect(apiMocks.setConfModule).toHaveBeenCalledWith("account", { displayTitle: false, displayVIP: false });
+    });
+
+    it("strips ChatGPT accountID, builtinDefault, and appearance.lockScreenWallpaper when capturing 3.9 config", async () => {
+        const mgr = new ConfigManager();
+        apiMocks.getConf.mockResolvedValue({
+            conf: {
+                appearance: {
+                    mode: 1,
+                    lockScreenWallpaper: true,
+                },
+                ai: {
+                    providers: [
+                        { id: "p1", authType: "chatgpt", accountID: "acc-local", enabled: true, models: [] },
+                    ],
+                    agent: {
+                        modelId: "m1",
+                        builtinDefault: { modelId: "builtin:deepseek/deepseek-flash", workspaceDir: "/ws", deviceId: "d1" },
+                    },
+                },
+            },
+        });
+
+        const captured = await mgr.getCurrentConf(["appearance", "ai"]);
+        expect(captured.appearance).toEqual({ mode: 1 });
+        expect("lockScreenWallpaper" in captured.appearance).toBe(false);
+        expect("accountID" in captured.ai.providers[0]).toBe(false);
+        expect("builtinDefault" in captured.ai.agent).toBe(false);
+    });
+
+    it("preserves local ChatGPT accountID and lockScreenWallpaper when applying a profile on SiYuan 3.9", async () => {
+        const profile = {
+            id: "s39-2",
+            meta: { id: "s39-2", name: "3.9 profile", platform: "all", createdAt: "", updatedAt: "", sourceDevice: "", siyuanVersion: "3.9.1", description: "" },
+            conf: {
+                appearance: {
+                    mode: 1,
+                    themeDark: "midnight",
+                    lockScreenWallpaper: false,
+                },
+                ai: {
+                    providers: [
+                        { id: "p1", authType: "chatgpt", accountID: "foreign-acc", enabled: true, models: [{ id: "m1", name: "gpt-5", enabled: true }] },
+                    ],
+                    agent: { modelId: "m1" },
+                },
+            },
+        };
+        const mgr = installManagerWithProfile(profile);
+        apiMocks.getConf.mockResolvedValue({
+            conf: {
+                appearance: {
+                    mode: 0,
+                    themeDark: "midnight",
+                    lockScreenWallpaper: true,
+                    darkThemes: [{ name: "midnight", label: "midnight" }],
+                    lightThemes: [],
+                    icons: [],
+                },
+                ai: {
+                    providers: [
+                        { id: "p1", authType: "chatgpt", accountID: "local-acc", enabled: true, models: [] },
+                    ],
+                    agent: {
+                        modelId: "old",
+                        builtinDefault: { modelId: "builtin:deepseek/deepseek-flash", workspaceDir: "/local", deviceId: "dev" },
+                    },
+                },
+            },
+        });
+        apiMocks.setConfModule.mockResolvedValue(undefined);
+
+        const res = await mgr.applyProfile("s39-2", ["appearance", "ai"]);
+        expect(res).toEqual({ applied: ["appearance", "ai"], migrated: [], skipped: [] });
+
+        const appliedAppearance = apiMocks.setConfModule.mock.calls.find((c) => c[0] === "appearance")?.[1];
+        expect(appliedAppearance.lockScreenWallpaper).toBe(true);
+
+        const appliedAI = apiMocks.setConfModule.mock.calls.find((c) => c[0] === "ai")?.[1];
+        expect(appliedAI.providers[0].accountID).toBe("local-acc");
+        expect(appliedAI.agent.builtinDefault).toEqual({
+            modelId: "builtin:deepseek/deepseek-flash",
+            workspaceDir: "/local",
+            deviceId: "dev",
+        });
+    });
+});
