@@ -14,7 +14,7 @@ import {
     SaveProfileOptions,
     SETTINGS_FILE_PATH,
 } from "./types";
-import { findMissingAppearanceAssets, formatMissingAppearanceAssetsMessage, getConf, getFile, getLocalStorage, performSync, putFile, readDir, removeFile, setConfModule } from "./siyuan-api";
+import { findMissingAppearanceAssets, formatMissingAppearanceAssetsMessage, getConf, getFile, getLocalStorage, performSync, putFile, readDir, removeFile, setConfModule, setEntryVisibility } from "./siyuan-api";
 import { detectPlatform, getDeviceName } from "../utils/platform";
 import { generateUUID } from "../utils/uuid";
 import { filterCustomKeymap, isSparseKeymap, mergeKeymap } from "../utils/keymap";
@@ -27,6 +27,12 @@ import {
     preserveLocalModernAIBindings,
     sanitizeModernAIForSync,
 } from "../utils/ai-migrate";
+import {
+    applyAccountToEntryVisibility,
+    extractAccountFromEntryVisibility,
+    is39EntryVisibility,
+    isLegacyAccount,
+} from "../utils/account-migrate";
 
 /**
  * Read the saved UI layouts from the workspace local storage.
@@ -293,11 +299,54 @@ export class ConfigManager {
         const migrated: { module: ConfigModule; direction: "toNewer" | "toOlder" }[] = [];
         const skipped: ConfigModule[] = [];
 
+        const kernelHasAccount = isModuleSupportedOnConf("account", confData?.conf);
+        const appearanceIdx = modules.indexOf("appearance");
+        const accountIdx = modules.indexOf("account");
+        const foldAccountIntoAppearance =
+            !kernelHasAccount &&
+            appearanceIdx !== -1 &&
+            accountIdx !== -1 &&
+            appearanceIdx < accountIdx &&
+            profile.conf.appearance !== undefined &&
+            isLegacyAccount(profile.conf.account);
+
         for (const mod of modules) {
             if (profile.conf[mod] !== undefined) {
-                // Skip modules removed from the running SiYuan kernel (e.g.
-                // `account` in SiYuan ≥3.9, where /api/setting/setAccount no
-                // longer exists).
+                // SiYuan ≥3.9 removed `conf.account` and `/api/setting/setAccount`,
+                // moving `displayVIP` and `displayTitle` into
+                // `appearance.entryVisibility` (`topBar.toolbarVIP` /
+                // `topBar.toolbarTitle`). Migrate legacy `account` profiles into
+                // `entryVisibility` instead of dropping them or hitting HTTP 404.
+                if (mod === "account" && !kernelHasAccount) {
+                    if (!isLegacyAccount(profile.conf.account)) {
+                        console.info("[settings-sync] Skipping account module: no migratable flags");
+                        skipped.push(mod);
+                        continue;
+                    }
+                    if (foldAccountIntoAppearance && applied.includes("appearance")) {
+                        applied.push("account");
+                        migrated.push({ module: "account", direction: "toNewer" });
+                        continue;
+                    }
+                    try {
+                        const accountToMigrate = JSON.parse(JSON.stringify(profile.conf.account));
+                        const localVirtualAccount = extractAccountFromEntryVisibility(
+                            confData.conf?.appearance?.entryVisibility,
+                        );
+                        preserveLocalSkipKeys(accountToMigrate, localVirtualAccount, "account", this.settings.skipKeys);
+                        const nextEV = applyAccountToEntryVisibility(
+                            accountToMigrate,
+                            confData.conf?.appearance?.entryVisibility,
+                        );
+                        await setEntryVisibility(nextEV);
+                        applied.push("account");
+                        migrated.push({ module: "account", direction: "toNewer" });
+                    } catch (e: any) {
+                        console.error("[settings-sync] Failed to migrate module \"account\":", e);
+                        errors.push(`account: ${e.message}`);
+                    }
+                    continue;
+                }
                 if (!isModuleSupportedOnConf(mod, confData?.conf)) {
                     console.info(`[settings-sync] Skipping ${mod} module: unsupported on this SiYuan version`);
                     skipped.push(mod);
@@ -365,10 +414,41 @@ export class ConfigManager {
                                 throw new Error(formatMissingAppearanceAssetsMessage(missing));
                             }
                         }
+                        if (foldAccountIntoAppearance) {
+                            const accountToMigrate = JSON.parse(JSON.stringify(profile.conf.account));
+                            const localVirtualAccount = extractAccountFromEntryVisibility(
+                                confData.conf?.appearance?.entryVisibility,
+                            );
+                            preserveLocalSkipKeys(accountToMigrate, localVirtualAccount, "account", this.settings.skipKeys);
+                            dataToApply.entryVisibility = applyAccountToEntryVisibility(
+                                accountToMigrate,
+                                dataToApply.entryVisibility ?? confData.conf?.appearance?.entryVisibility,
+                            );
+                        }
                     }
 
                     await setConfModule(mod, dataToApply);
                     applied.push(mod);
+
+                    // Reverse migration (SiYuan ≥3.9 profile → ≤3.8 device):
+                    // 3.9 profiles omit `conf.account` and store VIP/title
+                    // visibility inside `appearance.entryVisibility`.
+                    if (
+                        mod === "appearance" &&
+                        kernelHasAccount &&
+                        profile.conf.account === undefined &&
+                        is39EntryVisibility(dataToApply?.entryVisibility)
+                    ) {
+                        const migratedAccount = extractAccountFromEntryVisibility(dataToApply.entryVisibility);
+                        if (confData.conf?.account != null) {
+                            preserveLocalSkipKeys(migratedAccount, confData.conf.account, "account", this.settings.skipKeys);
+                        }
+                        await setConfModule("account", migratedAccount);
+                        if (!applied.includes("account")) {
+                            applied.push("account");
+                        }
+                        migrated.push({ module: "account", direction: "toOlder" });
+                    }
                 } catch (e: any) {
                     console.error(`[settings-sync] Failed to apply module "${mod}":`, e);
                     errors.push(`${mod}: ${e.message}`);
@@ -484,10 +564,25 @@ export class ConfigManager {
      * @param value        The value to set
      */
     async applySingleSetting(mod: ConfigModule, settingPath: string, value: any): Promise<void> {
-        // Layouts live in local storage, not conf.json
-        const currentModData = mod === "layout"
-            ? (await captureLayouts()) ?? { layouts: [] }
-            : (await getConf())?.conf?.[mod];
+        if (mod === "layout") {
+            const currentModData = (await captureLayouts()) ?? { layouts: [] };
+            const updated = JSON.parse(JSON.stringify(currentModData));
+            setByPath(updated, settingPath.split("."), value);
+            await setConfModule(mod, updated);
+            return;
+        }
+
+        const confData = await getConf();
+        if (mod === "account" && !isModuleSupportedOnConf("account", confData?.conf)) {
+            const currentEV = confData?.conf?.appearance?.entryVisibility;
+            const currentAccount = extractAccountFromEntryVisibility(currentEV);
+            setByPath(currentAccount, settingPath.split("."), value);
+            const nextEV = applyAccountToEntryVisibility(currentAccount, currentEV);
+            await setEntryVisibility(nextEV);
+            return;
+        }
+
+        const currentModData = confData?.conf?.[mod];
         if (currentModData == null) {
             throw new Error(`Module "${mod}" not found in current config`);
         }
