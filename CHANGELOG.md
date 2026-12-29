@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.6 (2026-12-29)
+
+* Preserve SiYuan 3.9 live `settingChanged` reactions, cross-version `fileTree` / `editor` semantics, and diff purity (#44)
+  - Avoid prematurely overwriting `window.siyuan.config[module]` inside HTTP callbacks on SiYuan ≥3.9 (detected via `/api/system/getConf` `revision`), preserving `old → next` diffs so SiYuan's frontend `refreshSettingConfig` applies `editor`, `keymap`, `appearance`, `ai`, `export`, and `fileTree` changes live without restart (and suppress false restart prompts)
+  - Migrate legacy ≤3.8 `fileTree` click booleans (`docIconClickExpand` / `parentDocClickExpand`) ↔ ≥3.9 click modes (`docIconClickMode` / `parentDocTitleClickMode`), seed missing `docTreeBatchSize` from `maxListCount`, and preserve legacy explicit `editor.rtl` via `rtlFollowLang = false`
+  - Exclude `editor.emoji` MRU emoji-picker history by default (`DEFAULT_SKIP_KEYS`) and strip read-only installed theme/icon inventories from Preview / Update diffs
+
 ## v0.3.5 (2026-12-29)
 
 * Migrate top-bar VIP / title visibility across SiYuan 3.9 and refresh `entryVisibility` live (#42)
