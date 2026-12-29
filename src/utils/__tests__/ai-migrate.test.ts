@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { isLegacyAI, isModernAI, migrateLegacyAI, migrateModernAIToLegacy } from "../ai-migrate";
+import {
+    BUILTIN_AI_MODEL_ID,
+    isLegacyAI,
+    isModernAI,
+    migrateLegacyAI,
+    migrateModernAIToLegacy,
+    preserveLocalModernAIBindings,
+    sanitizeModernAIForSync,
+} from "../ai-migrate";
 
 describe("isLegacyAI / isModernAI", () => {
     it("detects the ≤3.6.x shape by the openAI key", () => {
@@ -130,5 +138,129 @@ describe("migrateModernAIToLegacy", () => {
         expect(migrateModernAIToLegacy({ providers: [] })).toBeNull();
         expect(migrateModernAIToLegacy({ providers: [{ enabled: true, models: [] }] })).toBeNull();
         expect(migrateModernAIToLegacy({})).toBeNull();
+    });
+});
+
+describe("SiYuan 3.9 AI runtime/workspace binding sanitization", () => {
+    it("sanitizeModernAIForSync strips ChatGPT accountID and workspace-bound builtinDefault choices", () => {
+        const raw = {
+            providers: [
+                { id: "p-chat", authType: "chatgpt", accountID: "acc-device-a", enabled: true, models: [{ name: "gpt-5", enabled: true }] },
+                { id: "p-api", apiKey: "sk-1", baseURL: "https://api.example.com/v1", enabled: true, models: [] },
+            ],
+            agent: {
+                modelId: "m1",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, userId: "u1", workspaceDir: "/ws/a", deviceId: "dev-a" },
+            },
+            editing: {
+                modelId: "m1",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, userId: "u1", workspaceDir: "/ws/a", deviceId: "dev-a" },
+            },
+            memory: {
+                enabled: true,
+                modelId: BUILTIN_AI_MODEL_ID,
+                reasoningEffort: "medium",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, userId: "u1", workspaceDir: "/ws/a", deviceId: "dev-a" },
+            },
+        };
+
+        const out = sanitizeModernAIForSync(raw);
+        expect("accountID" in out.providers[0]).toBe(false);
+        expect(out.providers[1].apiKey).toBe("sk-1");
+        expect("builtinDefault" in out.agent).toBe(false);
+        expect("builtinDefault" in out.editing).toBe(false);
+        expect("builtinDefault" in out.memory).toBe(false);
+        // Automatic memory referencing the pay-as-you-go builtin model is reset
+        // because its authorization scope is workspace-local.
+        expect(out.memory).toEqual({ enabled: false, modelId: "", reasoningEffort: "" });
+    });
+
+    it("sanitizeModernAIForSync preserves custom-provider memory config while stripping builtinDefault", () => {
+        const raw = {
+            providers: [],
+            memory: {
+                enabled: true,
+                modelId: "custom-model-id",
+                reasoningEffort: "low",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID },
+            },
+        };
+        const out = sanitizeModernAIForSync(raw);
+        expect(out.memory).toEqual({
+            enabled: true,
+            modelId: "custom-model-id",
+            reasoningEffort: "low",
+        });
+    });
+
+    it("preserveLocalModernAIBindings strips foreign bindings and restores local ChatGPT accountID + builtin choices", () => {
+        const incoming = {
+            providers: [
+                { id: "p-shared", authType: "chatgpt", accountID: "foreign-acc", enabled: true, models: [] },
+                { id: "p-other-chatgpt", authType: "chatgpt", accountID: "foreign-acc-2", enabled: true, models: [] },
+                { id: "p-shared-non-chatgpt", apiKey: "sk", accountID: "stale", enabled: true, models: [] },
+            ],
+            agent: {
+                modelId: "m-new",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, workspaceDir: "/foreign", deviceId: "foreign" },
+            },
+            editing: { modelId: "m-new" },
+            memory: { enabled: false, modelId: "", reasoningEffort: "" },
+        };
+
+        const local = {
+            providers: [
+                { id: "p-shared", authType: "chatgpt", accountID: "local-acc-b", enabled: true, models: [] },
+                { id: "p-shared-non-chatgpt", apiKey: "sk", accountID: "ignore-me", enabled: true, models: [] },
+            ],
+            agent: {
+                modelId: "m-old",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, workspaceDir: "/local", deviceId: "dev-b" },
+            },
+            editing: {
+                modelId: "m-old",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, workspaceDir: "/local", deviceId: "dev-b" },
+            },
+            memory: {
+                enabled: true,
+                modelId: BUILTIN_AI_MODEL_ID,
+                reasoningEffort: "high",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, workspaceDir: "/local", deviceId: "dev-b" },
+            },
+        };
+
+        const out = preserveLocalModernAIBindings(incoming, local);
+        // Matched by provider.id for authType === "chatgpt"
+        expect(out.providers[0].accountID).toBe("local-acc-b");
+        // Foreign accountID on unmatched chatgpt provider is stripped, never migrated
+        expect("accountID" in out.providers[1]).toBe(false);
+        // Non-chatgpt providers never carry accountID
+        expect("accountID" in out.providers[2]).toBe(false);
+        // Local workspace builtinDefault choices and builtin memory survive
+        expect(out.agent.builtinDefault).toEqual(local.agent.builtinDefault);
+        expect(out.editing.builtinDefault).toEqual(local.editing.builtinDefault);
+        expect(out.memory).toEqual(local.memory);
+    });
+
+    it("preserveLocalModernAIBindings allows an explicit custom memory model in the profile to replace local builtin memory", () => {
+        const incoming = {
+            providers: [],
+            memory: { enabled: true, modelId: "custom-provider-model", reasoningEffort: "low" },
+        };
+        const local = {
+            providers: [],
+            memory: {
+                enabled: true,
+                modelId: BUILTIN_AI_MODEL_ID,
+                reasoningEffort: "high",
+                builtinDefault: { modelId: BUILTIN_AI_MODEL_ID, workspaceDir: "/local", deviceId: "dev-b" },
+            },
+        };
+        const out = preserveLocalModernAIBindings(incoming, local);
+        expect(out.memory).toEqual({
+            enabled: true,
+            modelId: "custom-provider-model",
+            reasoningEffort: "low",
+        });
     });
 });

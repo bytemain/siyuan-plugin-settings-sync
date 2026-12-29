@@ -82,10 +82,41 @@ export interface ApplyResult {
     migrated: { module: ConfigModule; direction: "toNewer" | "toOlder" }[];
     /**
      * Modules intentionally skipped because the profile payload could not
-     * be applied safely on this SiYuan version (e.g. an ai profile without
-     * any migratable provider on a ≤3.6 kernel).
+     * be applied safely on this SiYuan version (e.g. the `account` module
+     * removed in SiYuan 3.9, or an `ai` profile without any migratable
+     * provider on a ≤3.6 kernel).
      */
     skipped: ConfigModule[];
+}
+
+/**
+ * Returns true when `mod` is supported by the given SiYuan `conf` object
+ * (as returned under `data.conf` from `/api/system/getConf` or exposed at
+ * `window.siyuan.config`).
+ *
+ * SiYuan 3.9 removed `conf.account` (`displayTitle` / `displayVIP`) and the
+ * `/api/setting/setAccount` endpoint; keeping `"account"` in `ConfigModule`
+ * preserves compatibility with SiYuan ≤3.8 while skipping it cleanly on ≥3.9.
+ */
+export function isModuleSupportedOnConf(mod: ConfigModule, confObj: any): boolean {
+    if (mod === "account") {
+        return !!confObj && typeof confObj === "object" && confObj.account !== undefined;
+    }
+    return true;
+}
+
+/**
+ * Synchronous check against the in-memory `window.siyuan.config` when
+ * running inside SiYuan's frontend; defaults to true when unavailable
+ * (e.g. unit tests or early boot).
+ */
+export function isModuleSupportedOnRuntime(mod: ConfigModule): boolean {
+    const win = (typeof window !== "undefined" ? window : undefined) as any;
+    const cfg = win?.siyuan?.config;
+    if (!cfg || typeof cfg !== "object") {
+        return true;
+    }
+    return isModuleSupportedOnConf(mod, cfg);
 }
 
 /** Platform display labels */
@@ -161,6 +192,7 @@ export const DEFAULT_SKIP_KEYS: string[] = [
     "export.pandocParams",
     "ai.openAI.apiKey",
     "ai.openAI.apiUserAgent",
+    "appearance.lockScreenWallpaper",
 ];
 
 /** Plugin settings persisted to settings.json */

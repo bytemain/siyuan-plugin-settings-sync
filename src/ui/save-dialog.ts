@@ -1,6 +1,6 @@
 import { Dialog, showMessage } from "siyuan";
 import { ConfigManager } from "../core/config-manager";
-import { CONFIG_MODULES, ConfigModule, Platform, PLATFORM_LABELS } from "../core/types";
+import { CONFIG_MODULES, ConfigModule, isModuleSupportedOnRuntime, Platform, PLATFORM_LABELS } from "../core/types";
 import { detectPlatform } from "../utils/platform";
 
 /**
@@ -22,13 +22,15 @@ export function openSaveDialog(
         })
         .join("\n");
 
-    const moduleCheckboxes = CONFIG_MODULES.map((mod) => {
-        const label = i18n[mod] || mod;
-        return `<label class="settings-sync__checkbox">
+    const moduleCheckboxes = CONFIG_MODULES
+        .filter((mod) => isModuleSupportedOnRuntime(mod))
+        .map((mod) => {
+            const label = i18n[mod] || mod;
+            return `<label class="settings-sync__checkbox">
             <input type="checkbox" name="module" value="${mod}" checked />
             <span>${label}</span>
         </label>`;
-    }).join("\n");
+        }).join("\n");
 
     const dialog = new Dialog({
         title: i18n.saveConfig || "Save Current Configuration",

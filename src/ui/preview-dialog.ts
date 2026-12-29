@@ -1,8 +1,9 @@
 import { Dialog, showMessage } from "siyuan";
 import { ConfigManager } from "../core/config-manager";
-import { CONFIG_MODULES, ConfigModule, ProfileMeta } from "../core/types";
+import { CONFIG_MODULES, ConfigModule, isModuleSupportedOnConf, ProfileMeta } from "../core/types";
 import { stripKeymapDefaults } from "../utils/keymap";
 import { getByPath, stripSkipKeys } from "../utils/skip-keys";
+import { isModernAI, sanitizeModernAIForSync } from "../utils/ai-migrate";
 import { buildApplySuccessMessage } from "../utils/apply-message";
 import { buildCompatWarnings } from "../utils/compat-warning";
 
@@ -101,6 +102,9 @@ function prepareDiffData(
         ? JSON.parse(JSON.stringify(profileRaw))
         : undefined;
     if (profileData != null) {
+        if (mod === "ai" && isModernAI(profileData)) {
+            sanitizeModernAIForSync(profileData);
+        }
         stripSkipKeys(profileData, mod, skipKeys);
     }
     let currentData = currentRaw != null
@@ -122,27 +126,33 @@ function truncateValue(str: string, max: number = MAX_DISPLAY_LENGTH): string {
     return str.slice(0, max) + "…";
 }
 
-function renderDiffTable(diff: DiffResult, i18n: any, moduleName: string): string {
+function renderDiffTable(diff: DiffResult, i18n: any, moduleName: string, canApplyItems: boolean = true): string {
     const rows: string[] = [];
     const applyTooltip = i18n.applyItemTooltip || "Apply this setting";
 
     for (const entry of diff.changed) {
+        const actionCell = canApplyItems
+            ? `<button class="settings-sync__diff-apply-btn b3-button b3-button--small b3-button--outline" data-apply-module="${escapeHtml(moduleName)}" data-apply-path="${escapeHtml(entry.path)}" title="${applyTooltip}">✓</button>`
+            : "";
         rows.push(`<tr class="settings-sync__diff-row settings-sync__diff-row--changed" data-diff-path="${escapeHtml(entry.path)}">
             <td class="settings-sync__diff-key" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path)}</td>
             <td class="settings-sync__diff-val settings-sync__diff-val--old" title="${escapeHtml(entry.currentValue || "")}">${escapeHtml(truncateValue(entry.currentValue || ""))}</td>
             <td class="settings-sync__diff-arrow">→</td>
             <td class="settings-sync__diff-val settings-sync__diff-val--new" title="${escapeHtml(entry.profileValue || "")}">${escapeHtml(truncateValue(entry.profileValue || ""))}</td>
-            <td class="settings-sync__diff-action"><button class="settings-sync__diff-apply-btn b3-button b3-button--small b3-button--outline" data-apply-module="${escapeHtml(moduleName)}" data-apply-path="${escapeHtml(entry.path)}" title="${applyTooltip}">✓</button></td>
+            <td class="settings-sync__diff-action">${actionCell}</td>
         </tr>`);
     }
 
     for (const entry of diff.added) {
+        const actionCell = canApplyItems
+            ? `<button class="settings-sync__diff-apply-btn b3-button b3-button--small b3-button--outline" data-apply-module="${escapeHtml(moduleName)}" data-apply-path="${escapeHtml(entry.path)}" title="${applyTooltip}">✓</button>`
+            : "";
         rows.push(`<tr class="settings-sync__diff-row settings-sync__diff-row--added" data-diff-path="${escapeHtml(entry.path)}">
             <td class="settings-sync__diff-key" title="${escapeHtml(entry.path)}">${escapeHtml(entry.path)}</td>
             <td class="settings-sync__diff-val settings-sync__diff-val--old">—</td>
             <td class="settings-sync__diff-arrow">+</td>
             <td class="settings-sync__diff-val settings-sync__diff-val--new" title="${escapeHtml(entry.profileValue || "")}">${escapeHtml(truncateValue(entry.profileValue || ""))}</td>
-            <td class="settings-sync__diff-action"><button class="settings-sync__diff-apply-btn b3-button b3-button--small b3-button--outline" data-apply-module="${escapeHtml(moduleName)}" data-apply-path="${escapeHtml(entry.path)}" title="${applyTooltip}">✓</button></td>
+            <td class="settings-sync__diff-action">${actionCell}</td>
         </tr>`);
     }
 
@@ -276,11 +286,13 @@ export function openUpdatePreviewDialog(
                 return;
             }
 
-            // Use ALL config modules so newly added modules (e.g. account) appear
-            // even when previewing profiles saved before those modules existed.
-            const allModules = CONFIG_MODULES;
+            const currentConf = await configManager.getCurrentConf(CONFIG_MODULES);
 
-            const currentConf = await configManager.getCurrentConf(allModules);
+            // Hide modules removed from the current SiYuan version (e.g.
+            // `account` on ≥3.9) unless the saved profile still carries them.
+            const allModules = CONFIG_MODULES.filter(
+                (mod) => isModuleSupportedOnConf(mod, currentConf) || fullProfile.conf[mod] !== undefined,
+            );
 
             const skipKeys = configManager.getSkipKeys();
 
@@ -390,11 +402,13 @@ export function openPreviewDialog(
                 return;
             }
 
-            // Use ALL config modules so newly added modules (e.g. account) appear
-            // even when previewing profiles saved before those modules existed.
-            const allModules = CONFIG_MODULES;
+            const currentConf = await configManager.getCurrentConf(CONFIG_MODULES);
 
-            const currentConf = await configManager.getCurrentConf(allModules);
+            // Hide modules removed from the current SiYuan version (e.g.
+            // `account` on ≥3.9) unless the saved profile still carries them.
+            const allModules = CONFIG_MODULES.filter(
+                (mod) => isModuleSupportedOnConf(mod, currentConf) || fullProfile.conf[mod] !== undefined,
+            );
 
             // Strip skip keys from profile data so old saved keys don't appear in diff
             const skipKeys = configManager.getSkipKeys();
@@ -426,9 +440,12 @@ export function openPreviewDialog(
 
             const moduleCheckboxes = allModules.map((mod, idx) => {
                 const label = i18n[mod] || mod;
+                const supported = isModuleSupportedOnConf(mod, currentConf);
                 const hasDiff = tabBadges[idx] > 0;
+                const checked = supported && hasDiff ? "checked" : "";
+                const unsupportedAttr = supported ? "" : "data-unsupported=\"true\"";
                 return `<label class="settings-sync__checkbox">
-                    <input type="checkbox" name="preview-module" value="${mod}" ${hasDiff ? "checked" : ""} />
+                    <input type="checkbox" name="preview-module" value="${mod}" ${checked} ${unsupportedAttr} />
                     <span>${label}</span>
                 </label>`;
             }).join("\n");
@@ -444,7 +461,7 @@ export function openPreviewDialog(
                 ${warningsHtml}
                 <div class="settings-sync__preview-tabs">${tabsWithBadges}</div>
                 <div class="settings-sync__preview-content" data-container="diff-content">
-                    ${renderDiffTable(diffs[allModules[0]], i18n, allModules[0])}
+                    ${renderDiffTable(diffs[allModules[0]], i18n, allModules[0], isModuleSupportedOnConf(allModules[0], currentConf))}
                 </div>
                 <div class="settings-sync__preview-modules">
                     <div class="settings-sync__preview-modules-header">
@@ -467,6 +484,9 @@ export function openPreviewDialog(
             for (const mod of allModules) {
                 if (fullProfile.conf[mod] != null) {
                     const data = JSON.parse(JSON.stringify(fullProfile.conf[mod]));
+                    if (mod === "ai" && isModernAI(data)) {
+                        sanitizeModernAIForSync(data);
+                    }
                     stripSkipKeys(data, mod, skipKeys);
                     strippedProfileData[mod] = data;
                 }
@@ -518,7 +538,12 @@ export function openPreviewDialog(
                     tab.classList.add("settings-sync__preview-tab--active");
                     const mod = tab.getAttribute("data-module") as ConfigModule;
                     if (mod && diffs[mod]) {
-                        diffContent.innerHTML = renderDiffTable(diffs[mod], i18n, mod);
+                        diffContent.innerHTML = renderDiffTable(
+                            diffs[mod],
+                            i18n,
+                            mod,
+                            isModuleSupportedOnConf(mod, currentConf),
+                        );
                         bindApplyButtons(diffContent);
                     }
                 });
@@ -527,7 +552,7 @@ export function openPreviewDialog(
             // Select All / Deselect All
             container.querySelector("[data-action=\"select-all\"]")?.addEventListener("click", () => {
                 container.querySelectorAll<HTMLInputElement>("input[name=\"preview-module\"]").forEach((el) => {
-                    el.checked = true;
+                    el.checked = el.getAttribute("data-unsupported") !== "true";
                 });
             });
             container.querySelector("[data-action=\"deselect-all\"]")?.addEventListener("click", () => {

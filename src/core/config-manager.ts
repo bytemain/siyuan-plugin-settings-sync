@@ -5,6 +5,7 @@ import {
     CONFIG_MODULES,
     DEFAULT_SKIP_KEYS,
     DeviceInfo,
+    isModuleSupportedOnConf,
     LOCAL_LAYOUTS_KEY,
     PluginSettings,
     Profile,
@@ -18,7 +19,14 @@ import { detectPlatform, getDeviceName } from "../utils/platform";
 import { generateUUID } from "../utils/uuid";
 import { filterCustomKeymap, isSparseKeymap, mergeKeymap } from "../utils/keymap";
 import { preserveLocalSkipKeys, setByPath, stripSkipKeys } from "../utils/skip-keys";
-import { isLegacyAI, isModernAI, migrateLegacyAI, migrateModernAIToLegacy } from "../utils/ai-migrate";
+import {
+    isLegacyAI,
+    isModernAI,
+    migrateLegacyAI,
+    migrateModernAIToLegacy,
+    preserveLocalModernAIBindings,
+    sanitizeModernAIForSync,
+} from "../utils/ai-migrate";
 
 /**
  * Read the saved UI layouts from the workspace local storage.
@@ -191,6 +199,9 @@ export class ConfigManager {
                 if (filterKeymap && mod === "keymap") {
                     modData = filterCustomKeymap(modData);
                 }
+                if (mod === "ai" && isModernAI(modData)) {
+                    sanitizeModernAIForSync(modData);
+                }
                 // Strip skip keys so preview/diff doesn't show machine-specific values
                 stripSkipKeys(modData, mod, this.settings.skipKeys);
                 conf[mod] = modData;
@@ -215,6 +226,9 @@ export class ConfigManager {
                 // For keymap, only save user-customized bindings (filter out defaults)
                 if (mod === "keymap") {
                     modData = filterCustomKeymap(modData);
+                }
+                if (mod === "ai" && isModernAI(modData)) {
+                    sanitizeModernAIForSync(modData);
                 }
                 // Remove machine-specific keys before saving
                 stripSkipKeys(modData, mod, this.settings.skipKeys);
@@ -281,6 +295,14 @@ export class ConfigManager {
 
         for (const mod of modules) {
             if (profile.conf[mod] !== undefined) {
+                // Skip modules removed from the running SiYuan kernel (e.g.
+                // `account` in SiYuan ≥3.9, where /api/setting/setAccount no
+                // longer exists).
+                if (!isModuleSupportedOnConf(mod, confData?.conf)) {
+                    console.info(`[settings-sync] Skipping ${mod} module: unsupported on this SiYuan version`);
+                    skipped.push(mod);
+                    continue;
+                }
                 try {
                     let dataToApply = JSON.parse(JSON.stringify(profile.conf[mod]));
 
@@ -313,6 +335,9 @@ export class ConfigManager {
                             }
                             dataToApply = migratedAI;
                             migrated.push({ module: mod, direction: "toOlder" });
+                        }
+                        if (isModernAI(dataToApply)) {
+                            preserveLocalModernAIBindings(dataToApply, localAI);
                         }
                     }
 
@@ -469,6 +494,9 @@ export class ConfigManager {
 
         const updated = JSON.parse(JSON.stringify(currentModData));
         setByPath(updated, settingPath.split("."), value);
+        if (mod === "ai" && isModernAI(updated)) {
+            preserveLocalModernAIBindings(updated, currentModData);
+        }
         await setConfModule(mod, updated);
     }
 
