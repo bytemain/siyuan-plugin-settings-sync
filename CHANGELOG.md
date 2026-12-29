@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.5 (2026-12-29)
+
+* Migrate top-bar VIP / title visibility across SiYuan 3.9 and refresh `entryVisibility` live (#42)
+  - Migrate legacy `conf.account` (`displayVIP` / `displayTitle`) ↔ SiYuan ≥3.9 `appearance.entryVisibility` (`topBar.toolbarVIP` / `topBar.toolbarTitle`) bidirectionally during profile apply, preview diffing, and single-setting apply
+  - Call `/api/setting/setEntryVisibility` after `/api/setting/setAppearance` so top-bar paid/VIP and community title badges, dock icons, and menu visibility update immediately without restarting SiYuan
+
 ## v0.3.4 (2026-12-29)
 
 * Fix SiYuan 3.9 compatibility for removed `account` module and local AI / wallpaper bindings (#40)
