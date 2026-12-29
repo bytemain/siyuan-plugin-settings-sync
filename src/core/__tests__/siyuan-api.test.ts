@@ -6,7 +6,7 @@ vi.mock("siyuan", () => ({
     fetchPost: (...args: any[]) => fetchPostMock(...args),
 }));
 
-import { getWorkspaces, globalCopyFiles, setConfModule, findMissingAppearanceAssets, formatMissingAppearanceAssetsMessage } from "../siyuan-api";
+import { getWorkspaces, globalCopyFiles, setConfModule, setEntryVisibility, findMissingAppearanceAssets, formatMissingAppearanceAssetsMessage } from "../siyuan-api";
 
 beforeEach(() => {
     fetchPostMock.mockReset();
@@ -171,6 +171,75 @@ describe("setConfModule", () => {
                 icon: "",
             }),
         ).resolves.toBeUndefined();
+    });
+
+    it("also calls /api/setting/setEntryVisibility when appearance carries entryVisibility so top-bar VIP/title update live", async () => {
+        const cfg = setupWindow();
+        cfg.appearance = { themeLight: "daylight", themeDark: "midnight", icon: "litheness" };
+        const ev = {
+            version: 8,
+            active: "c1",
+            profiles: [{ id: "c1", name: "Custom", defaults: "full", entries: { "topBar.toolbarVIP": false }, orders: {} }],
+        };
+        const calls: string[] = [];
+
+        fetchPostMock.mockImplementation((url: string, payload: any, cb: (r: any) => void) => {
+            calls.push(url);
+            if (url === "/api/setting/setAppearance") {
+                cb({ code: 0, data: { ...payload, entryVisibility: ev } });
+            } else if (url === "/api/setting/setEntryVisibility") {
+                expect(payload).toEqual(ev);
+                cb({ code: 0, data: ev });
+            }
+        });
+
+        await setConfModule("appearance" as any, {
+            themeLight: "daylight",
+            themeDark: "midnight",
+            icon: "litheness",
+            entryVisibility: ev,
+        });
+
+        expect(calls).toEqual(["/api/setting/setAppearance", "/api/setting/setEntryVisibility"]);
+        expect(cfg.appearance.entryVisibility).toEqual(ev);
+    });
+
+    it("skips /api/setting/setEntryVisibility when kernel setAppearance response omits entryVisibility (SiYuan <=3.7)", async () => {
+        setupWindow();
+        const calls: string[] = [];
+
+        fetchPostMock.mockImplementation((url: string, _payload: any, cb: (r: any) => void) => {
+            calls.push(url);
+            cb({ code: 0, data: { themeLight: "daylight", themeDark: "midnight", icon: "material" } });
+        });
+
+        await setConfModule("appearance" as any, {
+            themeLight: "daylight",
+            themeDark: "midnight",
+            icon: "material",
+            entryVisibility: { version: 8, active: "full", profiles: [] },
+        });
+
+        expect(calls).toEqual(["/api/setting/setAppearance"]);
+    });
+
+    it("setEntryVisibility posts directly and patches window.siyuan.config.appearance.entryVisibility", async () => {
+        const cfg = setupWindow();
+        cfg.appearance = { entryVisibility: { version: 8, active: "full", profiles: [] } };
+        const nextEV = {
+            version: 8,
+            active: "c1",
+            profiles: [{ id: "c1", name: "Custom", defaults: "full", entries: { "topBar.toolbarVIP": false }, orders: {} }],
+        };
+
+        fetchPostMock.mockImplementation((url: string, payload: any, cb: (r: any) => void) => {
+            expect(url).toBe("/api/setting/setEntryVisibility");
+            expect(payload).toEqual(nextEV);
+            cb({ code: 0, data: nextEV });
+        });
+
+        await expect(setEntryVisibility(nextEV)).resolves.toEqual(nextEV);
+        expect(cfg.appearance.entryVisibility).toEqual(nextEV);
     });
 });
 

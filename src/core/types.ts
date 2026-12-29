@@ -65,6 +65,11 @@ export const MODULE_LIVE_APPLY: ReadonlySet<ConfigModule> = new Set<ConfigModule
 
 /** Returns true if the given module's changes take effect without a SiYuan restart. */
 export function isLiveApplyModule(mod: ConfigModule): boolean {
+    if (mod === "account" && !isModuleSupportedOnRuntime("account")) {
+        // On SiYuan ≥3.9 `account` is migrated into `appearance.entryVisibility`
+        // via /api/setting/setEntryVisibility, which broadcasts live.
+        return true;
+    }
     return MODULE_LIVE_APPLY.has(mod);
 }
 
@@ -74,7 +79,8 @@ export interface ApplyResult {
     applied: ConfigModule[];
     /**
      * Modules applied after migrating the payload across a SiYuan
-     * version boundary (currently only "ai", 3.6 openAI ↔ 3.8 providers).
+     * version boundary (`ai`: 3.6 openAI ↔ 3.8 providers; `account`:
+     * ≤3.8 conf.account ↔ ≥3.9 appearance.entryVisibility).
      * `toNewer` = profile from an older SiYuan applied on a newer one,
      * `toOlder` = the reverse. Surfaced so the data reshaping is visible
      * to the user in direction-appropriate wording.

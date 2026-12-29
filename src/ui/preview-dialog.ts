@@ -4,6 +4,7 @@ import { CONFIG_MODULES, ConfigModule, isModuleSupportedOnConf, ProfileMeta } fr
 import { stripKeymapDefaults } from "../utils/keymap";
 import { getByPath, stripSkipKeys } from "../utils/skip-keys";
 import { isModernAI, sanitizeModernAIForSync } from "../utils/ai-migrate";
+import { extractAccountFromEntryVisibility, isLegacyAccount } from "../utils/account-migrate";
 import { buildApplySuccessMessage } from "../utils/apply-message";
 import { buildCompatWarnings } from "../utils/compat-warning";
 
@@ -413,14 +414,26 @@ export function openPreviewDialog(
             // Strip skip keys from profile data so old saved keys don't appear in diff
             const skipKeys = configManager.getSkipKeys();
 
-            // Pre-compute diffs
+            // Pre-compute diffs. On SiYuan ≥3.9 `conf.account` moved into
+            // `appearance.entryVisibility`, so legacy `account` profiles are
+            // diffed against the effective top-bar VIP/title visibility.
             const diffs: Record<string, DiffResult> = {};
             for (const mod of allModules) {
+                const effectiveCurrent =
+                    mod === "account" &&
+                    !isModuleSupportedOnConf("account", currentConf) &&
+                    isLegacyAccount(fullProfile.conf.account)
+                        ? extractAccountFromEntryVisibility(currentConf.appearance?.entryVisibility)
+                        : currentConf[mod];
                 const { profileData, currentData } = prepareDiffData(
-                    fullProfile.conf[mod], currentConf[mod], mod, skipKeys,
+                    fullProfile.conf[mod], effectiveCurrent, mod, skipKeys,
                 );
                 diffs[mod] = computeDiff(profileData, currentData);
             }
+
+            const canApplyModuleOnCurrent = (mod: ConfigModule) =>
+                isModuleSupportedOnConf(mod, currentConf) ||
+                (mod === "account" && isLegacyAccount(fullProfile.conf.account));
 
             // Count total changes per module for tab badges
             const tabBadges = allModules.map((mod) => {
@@ -440,7 +453,7 @@ export function openPreviewDialog(
 
             const moduleCheckboxes = allModules.map((mod, idx) => {
                 const label = i18n[mod] || mod;
-                const supported = isModuleSupportedOnConf(mod, currentConf);
+                const supported = canApplyModuleOnCurrent(mod);
                 const hasDiff = tabBadges[idx] > 0;
                 const checked = supported && hasDiff ? "checked" : "";
                 const unsupportedAttr = supported ? "" : "data-unsupported=\"true\"";
@@ -461,7 +474,7 @@ export function openPreviewDialog(
                 ${warningsHtml}
                 <div class="settings-sync__preview-tabs">${tabsWithBadges}</div>
                 <div class="settings-sync__preview-content" data-container="diff-content">
-                    ${renderDiffTable(diffs[allModules[0]], i18n, allModules[0], isModuleSupportedOnConf(allModules[0], currentConf))}
+                    ${renderDiffTable(diffs[allModules[0]], i18n, allModules[0], canApplyModuleOnCurrent(allModules[0]))}
                 </div>
                 <div class="settings-sync__preview-modules">
                     <div class="settings-sync__preview-modules-header">
@@ -542,7 +555,7 @@ export function openPreviewDialog(
                             diffs[mod],
                             i18n,
                             mod,
-                            isModuleSupportedOnConf(mod, currentConf),
+                            canApplyModuleOnCurrent(mod),
                         );
                         bindApplyButtons(diffContent);
                     }

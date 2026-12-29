@@ -91,6 +91,30 @@ export function setConfModule(module: ConfigModule, data: any): Promise<void> {
                     // break the apply flow if the runtime layout is unexpected.
                     console.debug(`[settings-sync] Failed to patch window.siyuan.config.${module}:`, e);
                 }
+                // SiYuan's /api/setting/setAppearance broadcasts "setAppearance",
+                // whose frontend handler (`appearanceConfigApi.apply`) refreshes
+                // themes, fonts and bars — NOT `entryVisibility` (top-bar items
+                // such as `toolbarVIP` / `toolbarTitle`, dock icons, menus).
+                // Calling /api/setting/setEntryVisibility triggers the
+                // "setEntryVisibility" broadcast so those changes take effect
+                // live without restarting SiYuan. Skip when the kernel response
+                // omits `entryVisibility` (SiYuan ≤3.7).
+                const shouldRefreshEntryVisibility =
+                    module === "appearance" &&
+                    data &&
+                    typeof data === "object" &&
+                    data.entryVisibility &&
+                    typeof data.entryVisibility === "object" &&
+                    (!response?.data || response.data.entryVisibility !== undefined);
+                if (shouldRefreshEntryVisibility) {
+                    setEntryVisibility(response?.data?.entryVisibility ?? data.entryVisibility)
+                        .then(() => resolve())
+                        .catch((err) => {
+                            console.debug("[settings-sync] setEntryVisibility live refresh skipped:", err);
+                            resolve();
+                        });
+                    return;
+                }
                 resolve();
             } else {
                 console.error(`[settings-sync] Failed to set ${module}:`, response);
@@ -238,6 +262,35 @@ export function syncWindowConfig(module: ConfigModule, data: any): void {
     } else {
         cfg[module] = data;
     }
+}
+
+/**
+ * Update `appearance.entryVisibility` via `/api/setting/setEntryVisibility`.
+ *
+ * Unlike `/api/setting/setAppearance`, this endpoint broadcasts the
+ * `"setEntryVisibility"` event so top-bar entries (`toolbarVIP`,
+ * `toolbarTitle`, etc.), dock icons, and menus update immediately in the
+ * running UI without requiring a SiYuan restart.
+ */
+export function setEntryVisibility(entryVisibility: any): Promise<any> {
+    return new Promise((resolve, reject) => {
+        fetchPost("/api/setting/setEntryVisibility", entryVisibility, (response: any) => {
+            if (response && response.code === 0) {
+                const applied = response.data ?? entryVisibility;
+                try {
+                    const win = (typeof window !== "undefined" ? window : undefined) as any;
+                    if (win?.siyuan?.config?.appearance) {
+                        win.siyuan.config.appearance.entryVisibility = applied;
+                    }
+                } catch (e) {
+                    console.debug("[settings-sync] Failed to patch window.siyuan.config.appearance.entryVisibility:", e);
+                }
+                resolve(applied);
+            } else {
+                reject(new Error(response?.msg || "Failed to set entryVisibility"));
+            }
+        });
+    });
 }
 
 /** Read a JSON file from SiYuan's data directory. Returns parsed JSON on success, or null if not found. */

@@ -11,6 +11,7 @@ const apiMocks = vi.hoisted(() => ({
     readDir: vi.fn(),
     removeFile: vi.fn(),
     setConfModule: vi.fn(),
+    setEntryVisibility: vi.fn(),
     performSync: vi.fn(),
     getLocalStorage: vi.fn(),
 }));
@@ -257,28 +258,163 @@ describe("ConfigManager — layout module", () => {
 });
 
 describe("ConfigManager — SiYuan 3.9 compatibility", () => {
-    it("skips the removed account module on SiYuan ≥3.9 instead of POSTing /api/setting/setAccount", async () => {
+    it("migrates legacy account (displayVIP/displayTitle) into appearance.entryVisibility via setEntryVisibility on SiYuan ≥3.9", async () => {
         const profile = {
             id: "s39-1",
             meta: { id: "s39-1", name: "3.8 profile", platform: "all", createdAt: "", updatedAt: "", sourceDevice: "", siyuanVersion: "3.8.9", description: "" },
             conf: {
                 editor: { fontSize: 17 },
-                account: { displayTitle: false, displayVIP: true },
+                account: { displayTitle: false, displayVIP: false },
             },
         };
         const mgr = installManagerWithProfile(profile);
-        // SiYuan ≥3.9 omits `conf.account` completely from /api/system/getConf
-        apiMocks.getConf.mockResolvedValue({ conf: { editor: { fontSize: 16 } } });
+        // SiYuan ≥3.9 omits `conf.account` completely and uses entryVisibility
+        apiMocks.getConf.mockResolvedValue({
+            conf: {
+                editor: { fontSize: 16 },
+                appearance: { entryVisibility: { version: 8, active: "full", profiles: [] } },
+            },
+        });
         apiMocks.setConfModule.mockResolvedValue(undefined);
+        apiMocks.setEntryVisibility.mockImplementation(async (ev: any) => ev);
 
         const res = await mgr.applyProfile("s39-1", ["editor", "account"]);
         expect(res).toEqual({
-            applied: ["editor"],
-            migrated: [],
-            skipped: ["account"],
+            applied: ["editor", "account"],
+            migrated: [{ module: "account", direction: "toNewer" }],
+            skipped: [],
         });
         expect(apiMocks.setConfModule).toHaveBeenCalledTimes(1);
         expect(apiMocks.setConfModule).toHaveBeenCalledWith("editor", { fontSize: 17 });
+        expect(apiMocks.setEntryVisibility).toHaveBeenCalledTimes(1);
+        const appliedEV = apiMocks.setEntryVisibility.mock.calls[0][0];
+        expect(appliedEV.profiles).toHaveLength(1);
+        expect(appliedEV.active).toBe(appliedEV.profiles[0].id);
+        expect(appliedEV.profiles[0].entries).toMatchObject({
+            "topBar.toolbarVIP": false,
+            "topBar.toolbarTitle": false,
+        });
+    });
+
+    it("folds legacy account into appearance.entryVisibility when both appearance and account are applied on SiYuan ≥3.9", async () => {
+        const profile = {
+            id: "s39-fold",
+            meta: { id: "s39-fold", name: "3.8 full profile", platform: "all", createdAt: "", updatedAt: "", sourceDevice: "", siyuanVersion: "3.8.9", description: "" },
+            conf: {
+                appearance: {
+                    themeLight: "daylight",
+                    themeDark: "midnight",
+                    icon: "litheness",
+                    entryVisibility: { version: 3, active: "simple", profiles: [] },
+                },
+                account: { displayVIP: false, displayTitle: true },
+            },
+        };
+        const mgr = installManagerWithProfile(profile);
+        apiMocks.getConf.mockResolvedValue({
+            conf: {
+                appearance: {
+                    themeLight: "daylight",
+                    themeDark: "midnight",
+                    icon: "litheness",
+                    lightThemes: [{ name: "daylight" }],
+                    darkThemes: [{ name: "midnight" }],
+                    icons: [{ name: "litheness" }],
+                    entryVisibility: { version: 8, active: "full", profiles: [] },
+                },
+            },
+        });
+        apiMocks.setConfModule.mockResolvedValue(undefined);
+
+        const res = await mgr.applyProfile("s39-fold", ["appearance", "account"]);
+        expect(res).toEqual({
+            applied: ["appearance", "account"],
+            migrated: [{ module: "account", direction: "toNewer" }],
+            skipped: [],
+        });
+        expect(apiMocks.setConfModule).toHaveBeenCalledTimes(1);
+        const appliedAppearance = apiMocks.setConfModule.mock.calls[0][1];
+        expect(appliedAppearance.entryVisibility.version).toBe(8);
+        expect(appliedAppearance.entryVisibility.profiles).toHaveLength(1);
+        expect(appliedAppearance.entryVisibility.profiles[0]).toMatchObject({
+            defaults: "simple",
+            entries: {
+                "topBar.toolbarVIP": false,
+                "topBar.toolbarTitle": true,
+            },
+        });
+        expect(apiMocks.setEntryVisibility).not.toHaveBeenCalled();
+    });
+
+    it("reverse-migrates SiYuan 3.9 entryVisibility topBar.toolbarVIP/toolbarTitle into conf.account on SiYuan ≤3.8", async () => {
+        const profile = {
+            id: "s39-to-38",
+            meta: { id: "s39-to-38", name: "3.9 profile", platform: "all", createdAt: "", updatedAt: "", sourceDevice: "", siyuanVersion: "3.9.1", description: "" },
+            conf: {
+                appearance: {
+                    themeLight: "daylight",
+                    themeDark: "midnight",
+                    icon: "litheness",
+                    entryVisibility: {
+                        version: 8,
+                        active: "c1",
+                        profiles: [
+                            {
+                                id: "c1",
+                                name: "Custom",
+                                defaults: "full",
+                                entries: { "topBar.toolbarVIP": false, "topBar.toolbarTitle": true },
+                                orders: {},
+                            },
+                        ],
+                    },
+                },
+            },
+        };
+        const mgr = installManagerWithProfile(profile);
+        apiMocks.getConf.mockResolvedValue({
+            conf: {
+                appearance: {
+                    themeLight: "daylight",
+                    themeDark: "midnight",
+                    icon: "litheness",
+                    lightThemes: [{ name: "daylight" }],
+                    darkThemes: [{ name: "midnight" }],
+                    icons: [{ name: "litheness" }],
+                },
+                account: { displayVIP: true, displayTitle: true },
+            },
+        });
+        apiMocks.setConfModule.mockResolvedValue(undefined);
+
+        const res = await mgr.applyProfile("s39-to-38", ["appearance"]);
+        expect(res).toEqual({
+            applied: ["appearance", "account"],
+            migrated: [{ module: "account", direction: "toOlder" }],
+            skipped: [],
+        });
+        expect(apiMocks.setConfModule).toHaveBeenCalledWith("account", {
+            displayVIP: false,
+            displayTitle: true,
+        });
+    });
+
+    it("applySingleSetting migrates a single account setting into entryVisibility on SiYuan ≥3.9", async () => {
+        const mgr = new ConfigManager();
+        apiMocks.getConf.mockResolvedValue({
+            conf: {
+                appearance: { entryVisibility: { version: 8, active: "full", profiles: [] } },
+            },
+        });
+        apiMocks.setEntryVisibility.mockImplementation(async (ev: any) => ev);
+
+        await mgr.applySingleSetting("account", "displayVIP", false);
+        expect(apiMocks.setEntryVisibility).toHaveBeenCalledTimes(1);
+        const ev = apiMocks.setEntryVisibility.mock.calls[0][0];
+        expect(ev.profiles[0].entries).toEqual({
+            "topBar.toolbarVIP": false,
+            "topBar.toolbarTitle": true,
+        });
     });
 
     it("still applies the account module on SiYuan ≤3.8 where conf.account exists", async () => {
