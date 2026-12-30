@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.7 (2026-12-30)
+
+* Fix mobile preview dialog UI truncation when top compatibility warnings are shown (#46, #47)
+  - Prevent top warning banners, wrapped module tabs, and bottom module selectors from flex-shrinking the diff table down to 0px inside `70vh` dialog containers
+  - Use a single unified vertical touch scroller on mobile (`max-width: 768px` / `isMobile`), arrange module checkboxes in a compact multi-column grid, and wrap full setting keys instead of clipping them with ellipsis
+
 ## v0.3.6 (2026-12-29)
 
 * Preserve SiYuan 3.9 live `settingChanged` reactions, cross-version `fileTree` / `editor` semantics, and diff purity (#44)
