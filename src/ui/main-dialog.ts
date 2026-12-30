@@ -35,9 +35,11 @@ export function openMainDialog(
             ),
     ].join("\n");
 
+    const mobileClass = isMobile ? " settings-sync--mobile" : "";
+
     const dialog = new Dialog({
         title: `⚙️ ${i18n.pluginName || "Settings Sync"}`,
-        content: `<div class="settings-sync__main b3-dialog__content">
+        content: `<div class="settings-sync__main${mobileClass} b3-dialog__content">
             <div class="settings-sync__device-info">
                 <div class="settings-sync__device-row">
                     <span>${i18n.platform || "Platform"}: <b>${currentPlatformLabel} (${currentPlatform})</b></span>
@@ -273,7 +275,7 @@ export function openMainDialog(
 
         const editDialog = new Dialog({
             title: `✏️ ${i18n.editProfile || "Edit Profile"}`,
-            content: `<div class="settings-sync__save-dialog b3-dialog__content">
+            content: `<div class="settings-sync__save-dialog${mobileClass} b3-dialog__content">
                 <div class="settings-sync__form-group">
                     <label class="settings-sync__label">${i18n.profileName || "Profile Name"}</label>
                     <input class="b3-text-field settings-sync__input" data-field="name" value="" />

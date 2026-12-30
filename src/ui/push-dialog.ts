@@ -34,9 +34,11 @@ export function openPushDialog(
         })
         .join("");
 
+    const mobileClass = isMobile ? " settings-sync--mobile" : "";
+
     const dialog = new Dialog({
         title,
-        content: `<div class="settings-sync__push-dialog b3-dialog__content">
+        content: `<div class="settings-sync__push-dialog${mobileClass} b3-dialog__content">
             <div class="settings-sync__push-intro">${(i18n.pushIntro || "Select targets to copy \"${name}\" to.").replace("${name}", escapeHtml(profileName))}</div>
             <div class="settings-sync__push-list">${checkboxes}</div>
             <div class="settings-sync__form-actions">

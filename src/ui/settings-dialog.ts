@@ -17,9 +17,11 @@ export function openSettingsDialog(
     const currentSharedFolder = configManager.getSharedFolder();
     const currentAutoPush = configManager.getAutoPushOnSave();
 
+    const mobileClass = isMobile ? " settings-sync--mobile" : "";
+
     const dialog = new Dialog({
         title: `⚙️ ${i18n.settingsTitle || "Plugin Settings"}`,
-        content: `<div class="settings-sync__settings-dialog b3-dialog__content">
+        content: `<div class="settings-sync__settings-dialog${mobileClass} b3-dialog__content">
             <div class="settings-sync__form-group">
                 <label class="settings-sync__label">${i18n.skipKeysLabel || "Skip Keys"}</label>
                 <div class="settings-sync__skip-keys-help">${i18n.skipKeysHelp || "Keys listed here will be excluded when saving and applying profiles. Use <code>module.property</code> format, one per line."}</div>

@@ -284,9 +284,10 @@ export function openUpdatePreviewDialog(
     onUpdated: () => void,
     isMobile: boolean = false,
 ): void {
+    const mobileClass = isMobile ? " settings-sync--mobile" : "";
     const dialog = new Dialog({
         title: `📝 ${i18n.updatePreviewTitle || "Update Preview"} — ${profile.name}`,
-        content: `<div class="settings-sync__preview-dialog b3-dialog__content">
+        content: `<div class="settings-sync__preview-dialog${mobileClass} b3-dialog__content">
             <div class="settings-sync__preview-loading">${i18n.loading || "Loading..."}</div>
         </div>`,
         width: isMobile ? "100%" : "800px",
@@ -399,9 +400,10 @@ export function openPreviewDialog(
     i18n: any,
     isMobile: boolean = false,
 ): void {
+    const mobileClass = isMobile ? " settings-sync--mobile" : "";
     const dialog = new Dialog({
         title: `🔍 ${i18n.previewTitle || "Preview & Compare"} — ${profile.name}`,
-        content: `<div class="settings-sync__preview-dialog b3-dialog__content">
+        content: `<div class="settings-sync__preview-dialog${mobileClass} b3-dialog__content">
             <div class="settings-sync__preview-loading">${i18n.loading || "Loading..."}</div>
         </div>`,
         width: isMobile ? "100%" : "800px",

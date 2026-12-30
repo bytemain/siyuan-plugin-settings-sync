@@ -32,9 +32,11 @@ export function openSaveDialog(
         </label>`;
         }).join("\n");
 
+    const mobileClass = isMobile ? " settings-sync--mobile" : "";
+
     const dialog = new Dialog({
         title: i18n.saveConfig || "Save Current Configuration",
-        content: `<div class="settings-sync__save-dialog b3-dialog__content">
+        content: `<div class="settings-sync__save-dialog${mobileClass} b3-dialog__content">
             <div class="settings-sync__form-group">
                 <label class="settings-sync__label">${i18n.profileName || "Profile Name"}</label>
                 <input class="b3-text-field settings-sync__input" type="text" name="profileName" value="" placeholder="${i18n.profileName || "Profile Name"}" />
